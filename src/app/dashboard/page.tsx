@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import AppSidebar from "@/components/AppSidebar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -11,22 +11,17 @@ import {
   AlertTriangle,
   Apple,
   ArrowRight,
-  BarChart3,
   CalendarClock,
   CalendarDays,
   CheckCircle2,
-  CircleDollarSign,
   Clock3,
-  CreditCard,
   Dumbbell,
   Inbox,
   Plus,
   RefreshCw,
   TicketCheck,
-  TrendingUp,
   UserPlus,
   Users,
-  WalletCards,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -40,10 +35,6 @@ type Summary = {
   proximos_siete_dias: number;
   citas_pendientes: number;
   solicitudes_nuevas: number;
-  facturado_mes: number;
-  cobrado_mes: number;
-  pendiente_total: number;
-  vencido_total: number;
   bonos_activos: number;
   sesiones_disponibles: number;
   alertas_activas: number;
@@ -61,7 +52,7 @@ type UpcomingSession = {
 
 type AlertItem = {
   id: string;
-  tipo: "solicitud" | "agenda" | "bono" | "pago";
+  tipo: "solicitud" | "agenda" | "bono";
   nivel: "critico" | "aviso" | "info";
   titulo: string;
   detalle: string;
@@ -70,18 +61,11 @@ type AlertItem = {
 
 type ActivityItem = {
   id: string;
-  tipo: "sesion" | "pago" | "solicitud" | "bono";
+  tipo: "sesion" | "solicitud" | "bono";
   titulo: string;
   detalle: string;
   fecha: string;
   href: string;
-};
-
-type MonthRow = {
-  mes: string;
-  etiqueta: string;
-  facturado: number;
-  cobrado: number;
 };
 
 type DashboardData = {
@@ -90,7 +74,6 @@ type DashboardData = {
   proximas_sesiones: UpcomingSession[];
   alertas: AlertItem[];
   actividad: ActivityItem[];
-  meses: MonthRow[];
 };
 
 const sessionStateLabels: Record<string, string> = {
@@ -111,7 +94,6 @@ const sessionStateClasses: Record<string, string> = {
 
 const activityIcons = {
   sesion: CheckCircle2,
-  pago: CreditCard,
   solicitud: Inbox,
   bono: TicketCheck,
 };
@@ -140,15 +122,6 @@ export default function DashboardPage() {
     load();
   }, [load]);
 
-  const chartMax = useMemo(() => {
-    if (!data?.meses.length) return 1;
-    return Math.max(1, ...data.meses.flatMap((month) => [month.facturado, month.cobrado]));
-  }, [data]);
-
-  const collectionRate = data?.resumen.facturado_mes
-    ? Math.min(100, Math.round((data.resumen.cobrado_mes / data.resumen.facturado_mes) * 100))
-    : 0;
-
   return (
     <AppSidebar>
       <div className="mx-auto max-w-7xl p-4 sm:p-6 md:p-8">
@@ -157,7 +130,7 @@ export default function DashboardPage() {
             <p className="text-xs font-bold uppercase tracking-[0.2em] text-primary">Centro de control</p>
             <h1 className="mt-2 text-3xl font-bold tracking-tight">Dashboard ejecutivo</h1>
             <p className="mt-1 text-muted-foreground">
-              {data ? formatLongDate(data.fecha) : "Agenda, clientes, ingresos y prioridades en una sola vista."}
+              {data ? formatLongDate(data.fecha) : "Agenda, clientes, bonos y prioridades en una sola vista."}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -165,7 +138,7 @@ export default function DashboardPage() {
               <Link href="/clientes"><UserPlus className="mr-2 h-4 w-4" />Nuevo cliente</Link>
             </Button>
             <Button variant="outline" asChild>
-              <Link href="/pagos"><CircleDollarSign className="mr-2 h-4 w-4" />Registrar pago</Link>
+              <Link href="/pagos"><TicketCheck className="mr-2 h-4 w-4" />Consultar bonos</Link>
             </Button>
             <Button asChild>
               <Link href="/sesiones"><Plus className="mr-2 h-4 w-4" />Nueva sesión</Link>
@@ -191,11 +164,11 @@ export default function DashboardPage() {
                 href="/sesiones"
               />
               <ExecutiveMetric
-                label="Cobrado este mes"
-                value={formatMoney(data.resumen.cobrado_mes)}
-                detail={`${formatMoney(data.resumen.facturado_mes)} facturados · ${collectionRate}% cobrado`}
-                icon={<TrendingUp className="h-5 w-5" />}
-                href="/informes"
+                label="Bonos activos"
+                value={String(data.resumen.bonos_activos)}
+                detail="Bonos operativos de clientes autorizados"
+                icon={<TicketCheck className="h-5 w-5" />}
+                href="/pagos"
               />
               <ExecutiveMetric
                 label="Clientes activos"
@@ -205,12 +178,11 @@ export default function DashboardPage() {
                 href="/clientes"
               />
               <ExecutiveMetric
-                label="Pendiente de cobro"
-                value={formatMoney(data.resumen.pendiente_total)}
-                detail={`${formatMoney(data.resumen.vencido_total)} vencidos`}
-                icon={<WalletCards className="h-5 w-5" />}
+                label="Sesiones disponibles"
+                value={String(data.resumen.sesiones_disponibles)}
+                detail="Saldo operativo de bonos activos"
+                icon={<TicketCheck className="h-5 w-5" />}
                 href="/pagos"
-                attention={data.resumen.pendiente_total > 0}
               />
             </section>
 
@@ -244,7 +216,7 @@ export default function DashboardPage() {
                     <EmptyState
                       icon={<CheckCircle2 className="h-8 w-8" />}
                       title="Todo bajo control"
-                      text="No hay solicitudes, citas, bonos o cuotas que necesiten atención inmediata. Sospechosamente civilizado."
+                      text="No hay solicitudes, citas o bonos que necesiten atención inmediata."
                     />
                   ) : (
                     <div className="divide-y">
@@ -322,43 +294,14 @@ export default function DashboardPage() {
             <section className="mb-6 grid grid-cols-1 gap-6 xl:grid-cols-[1.25fr_0.75fr]">
               <Card>
                 <CardContent className="p-6">
-                  <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-                    <div>
-                      <p className="text-xs font-bold uppercase tracking-[0.18em] text-primary">Evolución financiera</p>
-                      <h2 className="mt-1 text-2xl font-bold">Facturación y cobros</h2>
-                    </div>
-                    <Link href="/informes" className="flex items-center gap-2 text-sm font-semibold text-primary hover:underline">
-                      Ver informes <ArrowRight className="h-4 w-4" />
-                    </Link>
+                  <p className="text-xs font-bold uppercase tracking-[0.18em] text-primary">Gestión de bonos</p>
+                  <h2 className="mt-1 text-2xl font-bold">Seguimiento operativo</h2>
+                  <p className="mt-4 leading-7 text-muted-foreground">Consulta las sesiones y vigencias de los bonos de tus clientes. Las altas, precios, cobros e informes se gestionan exclusivamente desde Chetesaí Gestión Local.</p>
+                  <div className="mt-6 grid gap-4 sm:grid-cols-2">
+                    <div className="rounded-2xl border bg-muted/40 p-5"><p className="text-sm text-muted-foreground">Bonos activos</p><p className="mt-2 text-3xl font-bold">{data.resumen.bonos_activos}</p></div>
+                    <div className="rounded-2xl border bg-muted/40 p-5"><p className="text-sm text-muted-foreground">Sesiones disponibles</p><p className="mt-2 text-3xl font-bold">{data.resumen.sesiones_disponibles}</p></div>
                   </div>
-                  <div className="overflow-x-auto pb-2">
-                    <div className="flex min-w-[620px] items-end gap-4 border-b px-2" style={{ height: 245 }}>
-                      {data.meses.map((month) => (
-                        <div key={month.mes} className="flex h-full min-w-[56px] flex-1 flex-col justify-end">
-                          <div className="mb-2 text-center text-[11px] text-muted-foreground">
-                            {month.cobrado > 0 ? formatCompactMoney(month.cobrado) : ""}
-                          </div>
-                          <div className="flex h-[170px] items-end justify-center gap-1.5">
-                            <div
-                              className="w-5 rounded-t bg-primary/20"
-                              style={{ height: `${Math.max(month.facturado ? 4 : 0, (month.facturado / chartMax) * 170)}px` }}
-                              title={`Facturado: ${formatMoney(month.facturado)}`}
-                            />
-                            <div
-                              className="w-5 rounded-t bg-primary"
-                              style={{ height: `${Math.max(month.cobrado ? 4 : 0, (month.cobrado / chartMax) * 170)}px` }}
-                              title={`Cobrado: ${formatMoney(month.cobrado)}`}
-                            />
-                          </div>
-                          <p className="mt-3 pb-3 text-center text-xs font-medium capitalize">{month.etiqueta}</p>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="mt-4 flex flex-wrap gap-5 text-xs text-muted-foreground">
-                    <span className="flex items-center gap-2"><i className="h-3 w-3 rounded-sm bg-primary" />Cobrado</span>
-                    <span className="flex items-center gap-2"><i className="h-3 w-3 rounded-sm bg-primary/20" />Facturado</span>
-                  </div>
+                  <Button asChild variant="outline" className="mt-6 min-h-11"><Link href="/pagos">Ver bonos de mis clientes <ArrowRight className="ml-2 h-4 w-4" /></Link></Button>
                 </CardContent>
               </Card>
 
@@ -403,8 +346,8 @@ export default function DashboardPage() {
                 <SectionHeader
                   eyebrow="Registro reciente"
                   title="Actividad del centro"
-                  detail="Últimos movimientos operativos y económicos"
-                  href="/informes"
+                  detail="Últimos movimientos de clientes, bonos y sesiones"
+                  href="/sesiones"
                 />
                 {!data.actividad.length ? (
                   <EmptyState
@@ -557,14 +500,6 @@ function DashboardSkeleton() {
       </div>
     </div>
   );
-}
-
-function formatMoney(value: number) {
-  return new Intl.NumberFormat("es-ES", { style: "currency", currency: "EUR" }).format(Number(value || 0));
-}
-
-function formatCompactMoney(value: number) {
-  return new Intl.NumberFormat("es-ES", { notation: "compact", maximumFractionDigits: 1 }).format(Number(value || 0));
 }
 
 function formatLongDate(value: string) {

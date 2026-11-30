@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseRest } from "../../../../../../lib/supabase-rest";
+import { professionalBonusScope, canConsultClient, UUID_RE, accessErrorResult } from "@/lib/professional-bonus-access";
 
 type Row = Record<string, unknown>;
 
@@ -14,11 +15,16 @@ export async function GET(
 ) {
   try {
     const { id } = await params;
+    if (!UUID_RE.test(id)) return NextResponse.json({ ok: false, error: "Cliente no válido" }, { status: 400 });
+    const scope = await professionalBonusScope();
+    if (!canConsultClient(scope, id)) {
+      return NextResponse.json({ ok: false, error: "Cliente no asignado" }, { status: 403, headers: { "Cache-Control": "no-store" } });
+    }
     const encoded = encodeURIComponent(id);
     const today = new Date().toISOString().slice(0, 10);
     const sevenDaysAgo = new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10);
 
-    const [clients, nutritionPlans, routineAssignments, measurements, habits, habitRecords, sessions, payments] = await Promise.all([
+    const [clients, nutritionPlans, routineAssignments, measurements, habits, habitRecords, sessions, bonuses] = await Promise.all([
       supabaseRest<Row[]>(`clientes?id=eq.${encoded}&select=*&limit=1`),
       supabaseRest<Row[]>(`planes_nutricionales?cliente_id=eq.${encoded}&estado=in.(activo,borrador)&select=id,nombre,estado,objetivo,calorias_objetivo,proteinas_g,carbohidratos_g,grasas_g,agua_ml,fecha_inicio,fecha_fin,updated_at&order=created_at.desc,id.desc`),
       supabaseRest<Row[]>(`cliente_rutinas?cliente_id=eq.${encoded}&estado=eq.activa&select=id,rutina_id,fecha_inicio,fecha_fin,estado,progreso,notas,rutinas(id,nombre,objetivo,nivel,dias_semana,duracion_semanas,duracion_sesion_minutos)&order=updated_at.desc&limit=1`),
@@ -26,7 +32,7 @@ export async function GET(
       supabaseRest<Row[]>(`habitos_cliente?cliente_id=eq.${encoded}&activo=eq.true&select=id,nombre,categoria,tipo_registro,objetivo_valor,unidad&order=created_at.asc`),
       supabaseRest<Row[]>(`registros_habitos?cliente_id=eq.${encoded}&fecha=gte.${sevenDaysAgo}&select=id,habito_id,fecha,completado,valor&order=fecha.desc`),
       supabaseRest<Row[]>(`sesiones_agenda?cliente_id=eq.${encoded}&select=id,titulo,inicio_at,duracion_minutos,tipo_sesion,estado,modalidad,ubicacion&order=inicio_at.desc&limit=20`),
-      supabaseRest<Row[]>(`pagos_cliente?cliente_id=eq.${encoded}&select=id,concepto,importe_eur,fecha_emision,fecha_vencimiento,fecha_pago,estado,metodo_pago&order=fecha_emision.desc&limit=20`),
+      supabaseRest<Row[]>(`bonos_cliente?cliente_id=eq.${encoded}&select=id,nombre,modalidad,sesiones_totales,sesiones_consumidas,fecha_inicio,fecha_fin,estado,renovacion_automatica&order=fecha_inicio.desc&limit=30`),
     ]);
 
     const client = clients[0];
@@ -38,8 +44,6 @@ export async function GET(
     const upcomingSessions = sessions
       .filter((session) => String(session.inicio_at || "") >= `${today}T00:00:00` && session.estado !== "cancelada")
       .sort((a, b) => String(a.inicio_at).localeCompare(String(b.inicio_at)));
-    const pendingPayments = payments.filter((payment) => ["pendiente", "vencido"].includes(String(payment.estado)));
-    const pendingAmount = pendingPayments.reduce((sum, payment) => sum + Number(payment.importe_eur || 0), 0);
 
     return NextResponse.json({
       ok: true,
@@ -54,13 +58,12 @@ export async function GET(
         adherencia_7_dias: adherence,
         sesiones: sessions,
         proximas_sesiones: upcomingSessions.slice(0, 5),
-        pagos: payments,
-        pagos_pendientes: pendingPayments.length,
-        importe_pendiente: Math.round(pendingAmount * 100) / 100,
+        bonos: bonuses,
       },
     });
   } catch (error) {
+    const access = accessErrorResult(error);
     const result = statusFor(error);
-    return NextResponse.json({ ok: false, error: result.message }, { status: result.status });
+    return NextResponse.json({ ok: false, error: access.status !== 500 ? access.message : result.message }, { status: access.status !== 500 ? access.status : result.status, headers: { "Cache-Control": "no-store" } });
   }
 }

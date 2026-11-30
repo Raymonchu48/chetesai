@@ -16,7 +16,6 @@ import {
   CalendarDays,
   CheckCircle2,
   ChevronRight,
-  CircleDollarSign,
   ClipboardList,
   Clock3,
   Dumbbell,
@@ -41,8 +40,8 @@ type Routine = { id: string; rutina_id: string; fecha_inicio: string; fecha_fin:
 type Measurement = { id: string; fecha: string; peso_kg: number | null; grasa_corporal_pct: number | null; masa_muscular_kg: number | null; cintura_cm: number | null; notas_profesional: string | null };
 type Habit = { id: string; nombre: string; categoria: string; tipo_registro: string; objetivo_valor: number | null; unidad: string | null };
 type Session = { id: string; titulo: string; inicio_at: string; duracion_minutos: number; tipo_sesion: string; estado: string; modalidad: string; ubicacion: string | null };
-type Payment = { id: string; concepto: string; importe_eur: number; fecha_emision: string; fecha_vencimiento: string | null; fecha_pago: string | null; estado: string; metodo_pago: string | null };
-type ClientSummary = { cliente: Client; plan_nutricional: NutritionPlan | null; planes_nutricionales: NutritionPlan[]; rutina_activa: Routine | null; mediciones: Measurement[]; habitos: Habit[]; adherencia_7_dias: number; sesiones: Session[]; proximas_sesiones: Session[]; pagos: Payment[]; pagos_pendientes: number; importe_pendiente: number };
+type Bono = { id: string; nombre: string; modalidad: string; sesiones_totales: number; sesiones_consumidas: number; fecha_inicio: string; fecha_fin: string; estado: string; renovacion_automatica: boolean };
+type ClientSummary = { cliente: Client; plan_nutricional: NutritionPlan | null; planes_nutricionales: NutritionPlan[]; rutina_activa: Routine | null; mediciones: Measurement[]; habitos: Habit[]; adherencia_7_dias: number; sesiones: Session[]; proximas_sesiones: Session[]; bonos: Bono[] };
 
 const objectiveLabels: Record<string, string> = {
   perdida_peso: "Pérdida de peso",
@@ -145,7 +144,7 @@ export default function ClientWorkspacePage() {
           <WorkspaceMetric icon={<Scale className="h-5 w-5" />} label="Peso actual" value={formatMetric(latest?.peso_kg, "kg")} detail={measurementDelta(latest?.peso_kg, previous?.peso_kg)} />
           <WorkspaceMetric icon={<Activity className="h-5 w-5" />} label="Adherencia semanal" value={`${data.adherencia_7_dias}%`} detail={`${data.habitos.length} hábitos activos`} attention={data.habitos.length > 0 && data.adherencia_7_dias < 50} />
           <WorkspaceMetric icon={<CalendarDays className="h-5 w-5" />} label="Próxima sesión" value={data.proximas_sesiones[0] ? formatShortDate(data.proximas_sesiones[0].inicio_at) : "Sin cita"} detail={data.proximas_sesiones[0]?.titulo || "Agenda disponible"} />
-          <WorkspaceMetric icon={<WalletCards className="h-5 w-5" />} label="Pendiente" value={formatMoney(data.importe_pendiente)} detail={`${data.pagos_pendientes} pagos pendientes`} attention={data.pagos_pendientes > 0} />
+          <WorkspaceMetric icon={<WalletCards className="h-5 w-5" />} label="Sesiones disponibles" value={String(data.bonos.filter(b => b.estado === "activo").reduce((total, b) => total + Math.max(0, b.sesiones_totales - b.sesiones_consumidas), 0))} detail={`${data.bonos.filter(b => b.estado === "activo").length} bonos activos`} />
         </section>
 
         <Tabs defaultValue="resumen" className="mt-6">
@@ -157,7 +156,7 @@ export default function ClientWorkspacePage() {
             <Tab value="valoracion" icon={<ClipboardList className="h-4 w-4" />} label="Valoración física" />
             <Tab value="habitos" icon={<CheckCircle2 className="h-4 w-4" />} label="Hábitos" />
             <Tab value="agenda" icon={<CalendarDays className="h-4 w-4" />} label="Agenda" />
-            <Tab value="pagos" icon={<CircleDollarSign className="h-4 w-4" />} label="Pagos" />
+            <Tab value="bonos" icon={<WalletCards className="h-4 w-4" />} label="Bonos" />
             <Tab value="notas" icon={<FileText className="h-4 w-4" />} label="Notas" />
           </TabsList></div>
 
@@ -179,7 +178,18 @@ export default function ClientWorkspacePage() {
 
           <TabsContent value="agenda" className="mt-5"><Card><CardContent className="p-0"><ListHeader title="Historial y próximas sesiones" href="/sesiones" />{data.sesiones.length ? data.sesiones.map((session) => <SessionRow key={session.id} session={session} />) : <Empty text="No hay sesiones registradas." />}</CardContent></Card></TabsContent>
 
-          <TabsContent value="pagos" className="mt-5"><Card><CardContent className="p-0"><ListHeader title="Pagos y facturación" href="/pagos" />{data.pagos.length ? data.pagos.map((payment) => <div key={payment.id} className="grid gap-3 border-t px-6 py-4 sm:grid-cols-[1fr_auto_auto] sm:items-center"><div><p className="font-semibold">{payment.concepto}</p><p className="text-sm text-muted-foreground">Emitido {formatDate(payment.fecha_emision)}</p></div><p className="font-bold">{formatMoney(payment.importe_eur)}</p><Badge className={payment.estado === "pagado" ? "bg-emerald-100 text-emerald-700" : payment.estado === "vencido" ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-700"}>{payment.estado}</Badge></div>) : <Empty text="No hay pagos registrados." />}</CardContent></Card></TabsContent>
+          <TabsContent value="bonos" className="mt-5">
+            <Card><CardContent className="p-0">
+              <div className="px-6 py-5"><h2 className="text-xl font-bold">Bonos y sesiones del cliente</h2><p className="mt-2 text-sm text-muted-foreground">Solo consulta. Las asignaciones, renovaciones y cobros se gestionan desde Chetesaí Gestión Local.</p></div>
+              {data.bonos.length ? data.bonos.map((bono) => {
+                const remaining = Math.max(0, bono.sesiones_totales - bono.sesiones_consumidas);
+                return <div key={bono.id} className="grid gap-3 border-t px-6 py-5 sm:grid-cols-[1fr_auto] sm:items-center">
+                  <div><p className="font-semibold">{bono.nombre}</p><p className="mt-1 text-sm text-muted-foreground">{bono.modalidad} · {formatDate(bono.fecha_inicio)} – {formatDate(bono.fecha_fin)}</p><Badge variant="outline" className="mt-2">{bono.estado}</Badge></div>
+                  <div className="text-left sm:text-right"><p className="text-xl font-bold text-primary">{remaining} / {bono.sesiones_totales}</p><p className="text-xs text-muted-foreground">{bono.sesiones_consumidas} consumidas · {remaining} disponibles</p></div>
+                </div>;
+              }) : <Empty text="Este cliente no tiene bonos asignados." />}
+            </CardContent></Card>
+          </TabsContent>
 
           <TabsContent value="notas" className="mt-5"><Card><CardContent className="p-6"><SectionTitle eyebrow="Información profesional" title="Notas del cliente" /><p className="mt-5 whitespace-pre-line rounded-2xl bg-muted/40 p-5 text-sm leading-7 text-muted-foreground">{data.cliente.notas || "Todavía no hay notas profesionales registradas."}</p></CardContent></Card></TabsContent>
         </Tabs>
@@ -203,7 +213,6 @@ function routineName(routine: Routine | null) { return routineInfo(routine)?.nom
 function initials(name: string) { return name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase(); }
 function formatMetric(value: number | null | undefined, unit: string) { return value === null || value === undefined ? "—" : `${Number(value).toFixed(unit === "kcal" ? 0 : 1)} ${unit}`; }
 function measurementDelta(current?: number | null, previous?: number | null) { if (current === null || current === undefined || previous === null || previous === undefined) return "Sin comparación anterior"; const value = Number(current) - Number(previous); return `${value > 0 ? "+" : ""}${value.toFixed(1)} kg desde la anterior`; }
-function formatMoney(value: number) { return new Intl.NumberFormat("es-ES", { style: "currency", currency: "EUR" }).format(value || 0); }
 function formatDate(value: string) { return new Intl.DateTimeFormat("es-ES", { day: "2-digit", month: "short", year: "numeric" }).format(new Date(`${value}T12:00:00`)); }
 function formatShortDate(value: string) { return new Intl.DateTimeFormat("es-ES", { day: "2-digit", month: "short" }).format(new Date(value)); }
 function formatDateTime(value: string) { return new Intl.DateTimeFormat("es-ES", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(value)); }

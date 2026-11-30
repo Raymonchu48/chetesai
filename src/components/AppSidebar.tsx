@@ -6,12 +6,11 @@ import {
   Activity,
   MessageSquare,
   Apple,
-  BarChart3,
   CalendarDays,
   ChevronLeft,
   ChevronRight,
   ClipboardList,
-  CreditCard,
+  TicketCheck,
   Dumbbell,
   LayoutDashboard,
   Menu,
@@ -37,8 +36,8 @@ const navItems = [
   { href: "/sesiones", label: "Sesiones", icon: CalendarDays },
   { href: "/eventos", label: "Eventos", icon: PartyPopper },
   { href: "/coach-avisos", label: "Coach IA · Avisos", icon: MessageSquare },
-  { href: "/pagos", label: "Pagos", icon: CreditCard },
-  { href: "/informes", label: "Informes", icon: BarChart3 },
+  { href: "/pagos", label: "Bonos · Consulta", icon: TicketCheck },
+
   { href: "/proteccion-datos", label: "Protección de datos", icon: ShieldCheck },
 ];
 
