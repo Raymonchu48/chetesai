@@ -1,0 +1,128 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+import { NextRequest, NextResponse } from "next/server";
+
+// Dedicated server-to-server bridge. It is intentionally disabled until the
+// operator installs a random CHETESAI_LOCAL_SYNC_TOKEN in Vercel Environment.
+export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const MODES = new Set(["personal", "grupo", "mixto", "otro"]);
+type OnlineBono = {
+  id: string; cliente_id: string; nombre: string; modalidad: string;
+  sesiones_totales: number; sesiones_consumidas: number; fecha_inicio: string;
+  fecha_fin: string; estado: string;
+};
+type Payload = Pick<OnlineBono, "id" | "cliente_id" | "nombre" | "modalidad" | "sesiones_totales" | "fecha_inicio" | "fecha_fin">;
+const PUBLIC_FIELDS = "id,cliente_id,nombre,modalidad,sesiones_totales,sesiones_consumidas,fecha_inicio,fecha_fin,estado";
+const noCache = { "Cache-Control": "no-store" };
+
+function authorized(request: NextRequest): boolean {
+  const expected = process.env.CHETESAI_LOCAL_SYNC_TOKEN || "";
+  const header = request.headers.get("authorization") || "";
+  if (expected.length < 48 || expected.length > 256 || !header.startsWith("Bearer ")) return false;
+  const presented = header.slice(7);
+  const a = createHash("sha256").update(expected).digest();
+  const b = createHash("sha256").update(presented).digest();
+  return timingSafeEqual(a, b) && presented.length === expected.length;
+}
+function gate(request: NextRequest) {
+  if (!process.env.CHETESAI_LOCAL_SYNC_TOKEN || process.env.CHETESAI_LOCAL_SYNC_TOKEN.length < 48) {
+    return NextResponse.json({ ok: false, error: "Conector pendiente de configuración" }, { status: 503, headers: noCache });
+  }
+  if (!authorized(request)) return NextResponse.json({ ok: false, error: "No autorizado" }, { status: 401, headers: noCache });
+  return null;
+}
+function validDate(value: unknown): value is string {
+  if (typeof value !== "string" || !DATE.test(value)) return false;
+  const d = new Date(value + "T00:00:00.000Z");
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value;
+}
+function validPayload(data: unknown): data is Payload {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return false;
+  const v = data as Partial<Payload>;
+  return typeof v.id === "string" && UUID.test(v.id)
+    && typeof v.cliente_id === "string" && UUID.test(v.cliente_id)
+    && typeof v.nombre === "string" && v.nombre.trim().length >= 3 && v.nombre.length <= 80
+    && typeof v.modalidad === "string" && MODES.has(v.modalidad)
+    && Number.isInteger(v.sesiones_totales) && (v.sesiones_totales || 0) >= 1 && (v.sesiones_totales || 0) <= 1000
+    && validDate(v.fecha_inicio) && validDate(v.fecha_fin)
+    && v.fecha_fin >= v.fecha_inicio
+    && new Date(v.fecha_fin).getTime() - new Date(v.fecha_inicio).getTime() <= 1095 * 86400000
+    && Object.keys(v).every(key => ["id","cliente_id","nombre","modalidad","sesiones_totales","fecha_inicio","fecha_fin"].includes(key));
+}
+const base = process.env.NEXT_PUBLIC_SUPABASE_URL?.replace(/\/$/, "");
+const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+async function service<T>(path: string, init?: RequestInit): Promise<T> {
+  if (!base || !serviceKey) throw new Error("backend-not-configured");
+  const response = await fetch(`${base}/rest/v1/${path}`, {
+    ...init, headers: {
+      apikey: serviceKey, Authorization: `Bearer ${serviceKey}`,
+      ...(init?.body ? { "Content-Type": "application/json" } : {}),
+      ...init?.headers,
+    }, cache: "no-store",
+  });
+  if (!response.ok) throw new Error("backend-failed");
+  const text = await response.text();
+  return (text ? JSON.parse(text) : null) as T;
+}
+async function findBonus(id: string): Promise<OnlineBono | undefined> {
+  const rows = await service<OnlineBono[]>(`bonos_cliente?id=eq.${encodeURIComponent(id)}&select=${PUBLIC_FIELDS}&limit=1`);
+  return rows[0];
+}
+function operationalMatch(a: OnlineBono, b: Payload): boolean {
+  return a.id === b.id && a.cliente_id === b.cliente_id
+    && a.nombre === b.nombre && a.modalidad === b.modalidad
+    && a.sesiones_totales === b.sesiones_totales
+    && a.fecha_inicio === b.fecha_inicio && a.fecha_fin === b.fecha_fin;
+}
+export async function GET(request: NextRequest) {
+  const error = gate(request);
+  if (error) return error;
+  const id = request.nextUrl.searchParams.get("id") || "";
+  if (!UUID.test(id)) return NextResponse.json({ ok: false, error: "ID incorrecto" }, { status: 400, headers: noCache });
+  try {
+    const bono = await findBonus(id);
+    return bono ? NextResponse.json({ ok: true, bono }, { headers: noCache })
+      : NextResponse.json({ ok: false, error: "No existe ese bono" }, { status: 404, headers: noCache });
+  } catch {
+    return NextResponse.json({ ok: false, error: "No se pudo consultar la sincronización" }, { status: 502, headers: noCache });
+  }
+}
+export async function POST(request: NextRequest) {
+  const error = gate(request);
+  if (error) return error;
+  if (!request.headers.get("content-type")?.startsWith("application/json") ||
+      Number(request.headers.get("content-length") || 0) > 8192) {
+    return NextResponse.json({ ok: false, error: "Formato no permitido" }, { status: 415, headers: noCache });
+  }
+  let payload: unknown;
+  try { payload = await request.json(); } catch { payload = null; }
+  if (!validPayload(payload)) return NextResponse.json({ ok: false, error: "Bono no válido" }, { status: 400, headers: noCache });
+  const data = payload as Payload;
+  try {
+    const existing = await findBonus(data.id);
+    if (existing) return operationalMatch(existing, data)
+      ? NextResponse.json({ ok: true, bono: existing, duplicado: true }, { headers: noCache })
+      : NextResponse.json({ ok: false, error: "Conflicto de identificador" }, { status: 409, headers: noCache });
+    const clients = await service<Array<{ id: string }>>(`clientes?id=eq.${encodeURIComponent(data.cliente_id)}&select=id&limit=1`);
+    if (!clients[0]) return NextResponse.json({ ok: false, error: "Cliente desconocido" }, { status: 404, headers: noCache });
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+    const created = await service<OnlineBono[]>("bonos_cliente?select=" + PUBLIC_FIELDS, {
+      method: "POST", headers: { Prefer: "return=representation" },
+      body: JSON.stringify({
+        id: data.id, cliente_id: data.cliente_id, nombre: data.nombre.trim(),
+        modalidad: data.modalidad, sesiones_totales: data.sesiones_totales,
+        sesiones_consumidas: 0, fecha_inicio: data.fecha_inicio, fecha_fin: data.fecha_fin,
+        estado: data.fecha_inicio > today ? "programado" : (data.fecha_fin < today ? "vencido" : "activo"),
+        precio_eur: 0, renovacion_automatica: false, notas: null, created_by: null,
+      }),
+    });
+    const bono = created[0];
+    if (!bono || bono.id !== data.id) throw new Error("no-created-bonus");
+    return NextResponse.json({ ok: true, bono, duplicado: false }, { status: 201, headers: noCache });
+  } catch {
+    return NextResponse.json({ ok: false, error: "No se pudo completar la publicación" }, { status: 502, headers: noCache });
+  }
+}
