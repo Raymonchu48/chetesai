@@ -13,7 +13,7 @@ const STATES = new Set(["activo", "cancelado"]);
 type OnlineBono = {
   id: string; cliente_id: string; nombre: string; modalidad: string;
   sesiones_totales: number; sesiones_consumidas: number; fecha_inicio: string;
-  fecha_fin: string; estado: string;
+  fecha_fin: string; estado: string; updated_at: string;
 };
 type Payload = Pick<OnlineBono, "id" | "cliente_id" | "nombre" | "modalidad" | "sesiones_totales" | "fecha_inicio" | "fecha_fin">;
 type Desired = Payload & { estado_gestion?: "activo" | "cancelado" };
