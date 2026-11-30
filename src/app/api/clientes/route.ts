@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseRest } from "../../../../lib/supabase-rest";
+import { professionalBonusScope, accessErrorResult } from "@/lib/professional-bonus-access";
 
 type ClienteRow = {
   id: string;
@@ -112,16 +113,24 @@ async function synchronizeProspectiveClients(existingRows: ClienteRow[]) {
 
 export async function GET() {
   try {
+    const scope = await professionalBonusScope();
+    if (scope.role === "profesional" && scope.clientIds.length === 0) {
+      return NextResponse.json({ ok: true, data: [] }, { headers: { "Cache-Control": "no-store" } });
+    }
+    const ids = scope.role === "profesional" ? `&id=in.(${scope.clientIds.join(",")})` : "";
     const existingRows = await supabaseRest<ClienteRow[]>(
-      "clientes?select=*&order=created_at.desc"
+      `clientes?select=*&order=created_at.desc${ids}`
     );
-    const rows = await synchronizeProspectiveClients(existingRows);
-    return NextResponse.json({ ok: true, data: rows.map(toCliente) });
+    // Creating prospect clients automatically is an administrative task.
+    const rows = scope.role === "administrador"
+      ? await synchronizeProspectiveClients(existingRows) : existingRows;
+    return NextResponse.json({ ok: true, data: rows.map(toCliente) }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("[API] GET /api/clientes error:", error);
+    const access = accessErrorResult(error);
     return NextResponse.json(
-      { ok: false, error: error instanceof Error ? error.message : "Error al obtener clientes" },
-      { status: 500 }
+      { ok: false, error: access.message },
+      { status: access.status }
     );
   }
 }
