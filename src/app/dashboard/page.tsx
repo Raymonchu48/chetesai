@@ -502,12 +502,6 @@ function DashboardSkeleton() {
   );
 }
 
-  return new Intl.NumberFormat("es-ES", { style: "currency", currency: "EUR" }).format(Number(value || 0));
-}
-
-  return new Intl.NumberFormat("es-ES", { notation: "compact", maximumFractionDigits: 1 }).format(Number(value || 0));
-}
-
 function formatLongDate(value: string) {
   return new Intl.DateTimeFormat("es-ES", {
     weekday: "long",
