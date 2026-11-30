@@ -9,13 +9,16 @@ export const runtime = "nodejs";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const MODES = new Set(["personal", "grupo", "mixto", "otro"]);
+const STATES = new Set(["activo", "cancelado"]);
 type OnlineBono = {
   id: string; cliente_id: string; nombre: string; modalidad: string;
   sesiones_totales: number; sesiones_consumidas: number; fecha_inicio: string;
   fecha_fin: string; estado: string;
 };
 type Payload = Pick<OnlineBono, "id" | "cliente_id" | "nombre" | "modalidad" | "sesiones_totales" | "fecha_inicio" | "fecha_fin">;
-const PUBLIC_FIELDS = "id,cliente_id,nombre,modalidad,sesiones_totales,sesiones_consumidas,fecha_inicio,fecha_fin,estado";
+type Desired = Payload & { estado_gestion?: "activo" | "cancelado" };
+type Change = Desired & { version_remota: string };
+const PUBLIC_FIELDS = "id,cliente_id,nombre,modalidad,sesiones_totales,sesiones_consumidas,fecha_inicio,fecha_fin,estado,updated_at";
 const noCache = { "Cache-Control": "no-store" };
 
 function authorized(request: NextRequest): boolean {
@@ -39,19 +42,37 @@ function validDate(value: unknown): value is string {
   const d = new Date(value + "T00:00:00.000Z");
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value;
 }
-function validPayload(data: unknown): data is Payload {
+function validPayload(data: unknown, update = false): data is Change {
   if (!data || typeof data !== "object" || Array.isArray(data)) return false;
-  const v = data as Partial<Payload>;
-  return typeof v.id === "string" && UUID.test(v.id)
+  const v = data as Partial<Change>;
+  if (!(typeof v.id === "string" && UUID.test(v.id)
     && typeof v.cliente_id === "string" && UUID.test(v.cliente_id)
-    && typeof v.nombre === "string" && v.nombre.trim().length >= 3 && v.nombre.length <= 80
+    && typeof v.nombre === "string" && v.nombre.trim() === v.nombre && v.nombre.length >= 3 && v.nombre.length <= 80
+    && !/[\x00-\x1f]/.test(v.nombre)
     && typeof v.modalidad === "string" && MODES.has(v.modalidad)
     && Number.isInteger(v.sesiones_totales) && (v.sesiones_totales || 0) >= 1 && (v.sesiones_totales || 0) <= 1000
     && validDate(v.fecha_inicio) && validDate(v.fecha_fin)
     && v.fecha_fin >= v.fecha_inicio
     && new Date(v.fecha_fin).getTime() - new Date(v.fecha_inicio).getTime() <= 1095 * 86400000
-    && Object.keys(v).every(key => ["id","cliente_id","nombre","modalidad","sesiones_totales","fecha_inicio","fecha_fin"].includes(key));
+    && (!v.estado_gestion || STATES.has(v.estado_gestion))
+    && Object.keys(v).every(key => ["id", "cliente_id", "nombre", "modalidad", "sesiones_totales", "fecha_inicio", "fecha_fin", "estado_gestion", ...(update ? ["version_remota"] : [])].includes(key)))) return false;
+  return !update || (typeof v.version_remota === "string"
+    && v.version_remota.length >= 20 && v.version_remota.length <= 48
+    && !Number.isNaN(Date.parse(v.version_remota)));
 }
+function todayMadrid(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Madrid", year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(new Date());
+}
+function calculateStatus(v: Desired, consumed: number): string {
+  if (v.estado_gestion === "cancelado") return "cancelado";
+  const today = todayMadrid();
+  if (v.fecha_inicio > today) return "programado";
+  if (v.fecha_fin < today) return "vencido";
+  return consumed >= v.sesiones_totales ? "agotado" : "activo";
+}
+
 const base = process.env.NEXT_PUBLIC_SUPABASE_URL?.replace(/\/$/, "");
 const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 async function service<T>(path: string, init?: RequestInit): Promise<T> {
@@ -71,11 +92,14 @@ async function findBonus(id: string): Promise<OnlineBono | undefined> {
   const rows = await service<OnlineBono[]>(`bonos_cliente?id=eq.${encodeURIComponent(id)}&select=${PUBLIC_FIELDS}&limit=1`);
   return rows[0];
 }
-function operationalMatch(a: OnlineBono, b: Payload): boolean {
+function operationalMatch(a: OnlineBono, b: Desired): boolean {
   return a.id === b.id && a.cliente_id === b.cliente_id
     && a.nombre === b.nombre && a.modalidad === b.modalidad
     && a.sesiones_totales === b.sesiones_totales
     && a.fecha_inicio === b.fecha_inicio && a.fecha_fin === b.fecha_fin;
+}
+function stateMatch(a: OnlineBono, b: Desired): boolean {
+  return b.estado_gestion === "cancelado" ? a.estado === "cancelado" : a.estado !== "cancelado";
 }
 export async function GET(request: NextRequest) {
   const error = gate(request);
@@ -100,22 +124,22 @@ export async function POST(request: NextRequest) {
   let payload: unknown;
   try { payload = await request.json(); } catch { payload = null; }
   if (!validPayload(payload)) return NextResponse.json({ ok: false, error: "Bono no válido" }, { status: 400, headers: noCache });
-  const data = payload as Payload;
+  const data = payload as Desired;
   try {
     const existing = await findBonus(data.id);
-    if (existing) return operationalMatch(existing, data)
+    if (existing) return operationalMatch(existing, data) && stateMatch(existing, data)
       ? NextResponse.json({ ok: true, bono: existing, duplicado: true }, { headers: noCache })
       : NextResponse.json({ ok: false, error: "Conflicto de identificador" }, { status: 409, headers: noCache });
     const clients = await service<Array<{ id: string }>>(`clientes?id=eq.${encodeURIComponent(data.cliente_id)}&select=id&limit=1`);
     if (!clients[0]) return NextResponse.json({ ok: false, error: "Cliente desconocido" }, { status: 404, headers: noCache });
-    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+
     const created = await service<OnlineBono[]>("bonos_cliente?select=" + PUBLIC_FIELDS, {
       method: "POST", headers: { Prefer: "return=representation" },
       body: JSON.stringify({
         id: data.id, cliente_id: data.cliente_id, nombre: data.nombre.trim(),
         modalidad: data.modalidad, sesiones_totales: data.sesiones_totales,
         sesiones_consumidas: 0, fecha_inicio: data.fecha_inicio, fecha_fin: data.fecha_fin,
-        estado: data.fecha_inicio > today ? "programado" : (data.fecha_fin < today ? "vencido" : "activo"),
+        estado: calculateStatus(data, 0),
         precio_eur: 0, renovacion_automatica: false, notas: null, created_by: null,
       }),
     });
@@ -124,5 +148,51 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: true, bono, duplicado: false }, { status: 201, headers: noCache });
   } catch {
     return NextResponse.json({ ok: false, error: "No se pudo completar la publicación" }, { status: 502, headers: noCache });
+  }
+}
+
+export async function PATCH(request: NextRequest) {
+  const error = gate(request);
+  if (error) return error;
+  if (!request.headers.get("content-type")?.startsWith("application/json") ||
+      Number(request.headers.get("content-length") || 0) > 8192) {
+    return NextResponse.json({ ok: false, error: "Formato no permitido" }, { status: 415, headers: noCache });
+  }
+  let payload: unknown;
+  try { payload = await request.json(); } catch { payload = null; }
+  if (!validPayload(payload, true))
+    return NextResponse.json({ ok: false, error: "Modificación no válida" }, { status: 400, headers: noCache });
+  const data = payload as Change;
+  try {
+    const existing = await findBonus(data.id);
+    if (!existing)
+      return NextResponse.json({ ok: false, error: "Bono no encontrado" }, { status: 404, headers: noCache });
+    // The local bridge is not allowed to reassign clients or write consumption.
+    if (existing.cliente_id !== data.cliente_id || existing.sesiones_consumidas > data.sesiones_totales)
+      return NextResponse.json({ ok: false, error: "Cambio incompatible con cliente o sesiones consumidas" }, { status: 409, headers: noCache });
+    if (operationalMatch(existing, data) && stateMatch(existing, data))
+      return NextResponse.json({ ok: true, bono: existing, duplicado: true }, { headers: noCache });
+    if (existing.updated_at !== data.version_remota)
+      return NextResponse.json({ ok: false, error: "Versión online desactualizada" }, { status: 409, headers: noCache });
+    // PostgREST atomically compares the revision and consumed count.
+    // The service-role key remains server-only. Never patch financial fields.
+    const filter = "id=eq." + encodeURIComponent(data.id)
+      + "&cliente_id=eq." + encodeURIComponent(data.cliente_id)
+      + "&updated_at=eq." + encodeURIComponent(data.version_remota)
+      + "&sesiones_consumidas=eq." + existing.sesiones_consumidas
+      + "&created_by=is.null&precio_eur=eq.0";
+    const updated = await service<OnlineBono[]>("bonos_cliente?" + filter + "&select=" + PUBLIC_FIELDS, {
+      method: "PATCH", headers: { Prefer: "return=representation" },
+      body: JSON.stringify({
+        nombre: data.nombre, modalidad: data.modalidad,
+        sesiones_totales: data.sesiones_totales, fecha_inicio: data.fecha_inicio,
+        fecha_fin: data.fecha_fin, estado: calculateStatus(data, existing.sesiones_consumidas),
+      }),
+    });
+    const bono = updated[0];
+    return bono ? NextResponse.json({ ok: true, bono, actualizado: true }, { headers: noCache })
+      : NextResponse.json({ ok: false, error: "Conflicto: la web cambió durante la operación" }, { status: 409, headers: noCache });
+  } catch {
+    return NextResponse.json({ ok: false, error: "No se pudo completar la modificación" }, { status: 502, headers: noCache });
   }
 }
