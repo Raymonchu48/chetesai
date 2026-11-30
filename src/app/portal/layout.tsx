@@ -15,7 +15,7 @@ const items = [
   { href: "/portal/eventos", label: "Eventos", icon: PartyPopper },
   { href: "/portal/progreso", label: "Progreso", icon: TrendingUp },
   { href: "/portal/bienestar", label: "Nutrición", icon: Apple },
-  { href: "/portal/pagos", label: "Pagos", icon: WalletCards },
+  { href: "/portal/pagos", label: "Bonos", icon: WalletCards },
   { href: "/portal/privacidad", label: "Privacidad", icon: ShieldCheck },
 ];
 

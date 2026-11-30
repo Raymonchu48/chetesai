@@ -65,21 +65,13 @@ export async function GET() {
       `bonos_cliente?cliente_id=eq.${encodeURIComponent(client.id)}&estado=eq.activo&fecha_fin=lt.${today}`,
       { method: "PATCH", body: JSON.stringify({ estado: "vencido" }) }
     );
-    await serviceRequest(
-      `pagos_cliente?cliente_id=eq.${encodeURIComponent(client.id)}&estado=eq.pendiente&fecha_vencimiento=lt.${today}`,
-      { method: "PATCH", body: JSON.stringify({ estado: "vencido" }) }
+    // Portal operativo: no se consulta ni envía ningún importe o pago.
+    const memberships = await serviceRequest<Array<Record<string, unknown>>>(
+      `bonos_cliente?cliente_id=eq.${encodeURIComponent(client.id)}&select=id,nombre,modalidad,sesiones_totales,sesiones_consumidas,fecha_inicio,fecha_fin,estado,renovacion_automatica&order=fecha_inicio.desc,created_at.desc`
     );
-
-    const [memberships, payments] = await Promise.all([
-      serviceRequest<Array<Record<string, unknown>>>(
-        `bonos_cliente?cliente_id=eq.${encodeURIComponent(client.id)}&select=*&order=fecha_inicio.desc,created_at.desc`
-      ),
-      serviceRequest<Array<Record<string, unknown>>>(
-        `pagos_cliente?cliente_id=eq.${encodeURIComponent(client.id)}&select=*&order=fecha_emision.desc,created_at.desc`
-      ),
-    ]);
-
-    return NextResponse.json({ ok: true, data: { cliente: client, bonos: memberships, pagos: payments } });
+    return NextResponse.json({ ok: true, data: { cliente: client, bonos: memberships } }, {
+      headers: { "Cache-Control": "no-store" },
+    });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Error al cargar tus pagos";
     const status = message === "No autenticado" ? 401 : 500;
