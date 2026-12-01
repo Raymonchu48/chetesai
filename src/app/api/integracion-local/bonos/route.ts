@@ -196,3 +196,113 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ ok: false, error: "No se pudo completar la modificación" }, { status: 502, headers: noCache });
   }
 }
+
+
+// v0.5 "solo subida": the Windows client never requests or receives web records.
+// Existing GET / POST / PATCH remain for backwards compatibility with v0.4.
+// Only an acknowledgement without customer or consumption data is sent back.
+type PushRequest = Desired & { base_operativa?: Desired };
+type ManagedBonus = OnlineBono & { created_by: string | null; precio_eur: number };
+
+function validPushRequest(value: unknown): value is PushRequest {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const obj = value as Record<string, unknown>;
+  if (!Object.keys(obj).every(k => [
+    "id", "cliente_id", "nombre", "modalidad", "sesiones_totales",
+    "fecha_inicio", "fecha_fin", "estado_gestion", "base_operativa",
+  ].includes(k))) return false;
+  if (obj.estado_gestion !== "activo" && obj.estado_gestion !== "cancelado") return false;
+  const { base_operativa, ...desired } = obj;
+  if (!validPayload(desired)) return false;
+  if (base_operativa !== undefined) {
+    if (!validPayload(base_operativa)) return false;
+    const base = base_operativa as Desired;
+    if (base.estado_gestion !== "activo" && base.estado_gestion !== "cancelado") return false;
+    if (base.id !== obj.id || base.cliente_id !== obj.cliente_id) return false;
+  }
+  return true;
+}
+function serverAck(result: "creado" | "actualizado" | "sin_cambios") {
+  return NextResponse.json({ ok: true, resultado: result }, { headers: noCache });
+}
+function conflict() {
+  return NextResponse.json({ ok: false, error: "Conflicto de bono; no se ha modificado la web" },
+    { status: 409, headers: noCache });
+}
+async function findManagedBonus(id: string): Promise<ManagedBonus | undefined> {
+  const rows = await service<ManagedBonus[]>(
+    "bonos_cliente?id=eq." + encodeURIComponent(id) +
+    "&select=" + PUBLIC_FIELDS + ",created_by,precio_eur&limit=1"
+  );
+  return rows[0];
+}
+export async function PUT(request: NextRequest) {
+  const denied = gate(request);
+  if (denied) return denied;
+  if (!request.headers.get("content-type")?.startsWith("application/json"))
+    return NextResponse.json({ ok: false, error: "Formato no permitido" }, { status: 415, headers: noCache });
+  let input: unknown;
+  try {
+    const raw = await request.text();
+    if (Buffer.byteLength(raw, "utf8") > 8192)
+      return NextResponse.json({ ok: false, error: "Solicitud demasiado grande" }, { status: 413, headers: noCache });
+    input = JSON.parse(raw);
+  } catch {
+    return NextResponse.json({ ok: false, error: "JSON no válido" }, { status: 400, headers: noCache });
+  }
+  if (!validPushRequest(input))
+    return NextResponse.json({ ok: false, error: "Datos operativos no válidos" }, { status: 400, headers: noCache });
+  const { base_operativa: baseline, ...data } = input as PushRequest;
+  try {
+    const previous = await findManagedBonus(data.id);
+    if (!previous) {
+      // If the web record was previously published but has since been deleted,
+      // never recreate it: local baseline proves this is an update, not a creation.
+      if (baseline) return conflict();
+      const clients = await service<Array<{ id: string }>>(
+        "clientes?id=eq." + encodeURIComponent(data.cliente_id) + "&select=id&limit=1"
+      );
+      if (!clients[0])
+        return NextResponse.json({ ok: false, error: "Cliente desconocido" }, { status: 404, headers: noCache });
+      const created = await service<OnlineBono[]>("bonos_cliente?select=id", {
+        method: "POST", headers: { Prefer: "return=representation" },
+        body: JSON.stringify({
+          id: data.id, cliente_id: data.cliente_id, nombre: data.nombre,
+          modalidad: data.modalidad, sesiones_totales: data.sesiones_totales,
+          sesiones_consumidas: 0, fecha_inicio: data.fecha_inicio,
+          fecha_fin: data.fecha_fin, estado: calculateStatus(data, 0),
+          precio_eur: 0, renovacion_automatica: false, notas: null, created_by: null,
+        }),
+      });
+      return created[0]?.id === data.id ? serverAck("creado") : conflict();
+    }
+    // Never edit legacy financial records or bonuses created by users on the web.
+    if (previous.created_by !== null || Number(previous.precio_eur) !== 0 ||
+        previous.cliente_id !== data.cliente_id) return conflict();
+    if (operationalMatch(previous, data) && stateMatch(previous, data))
+      return serverAck("sin_cambios");
+    if (!baseline || !operationalMatch(previous, baseline) || !stateMatch(previous, baseline) ||
+        previous.sesiones_consumidas > data.sesiones_totales) return conflict();
+    // Optimistic, atomic WHERE guard prevents overwriting concurrent consumption.
+    const filter = "id=eq." + encodeURIComponent(data.id)
+      + "&cliente_id=eq." + encodeURIComponent(data.cliente_id)
+      + "&updated_at=eq." + encodeURIComponent(previous.updated_at)
+      + "&sesiones_consumidas=eq." + previous.sesiones_consumidas
+      + "&created_by=is.null&precio_eur=eq.0";
+    const updated = await service<Array<{ id: string }>>(
+      "bonos_cliente?" + filter + "&select=id", {
+        method: "PATCH", headers: { Prefer: "return=representation" },
+        body: JSON.stringify({
+          nombre: data.nombre, modalidad: data.modalidad, sesiones_totales: data.sesiones_totales,
+          fecha_inicio: data.fecha_inicio, fecha_fin: data.fecha_fin,
+          estado: calculateStatus(data, previous.sesiones_consumidas),
+        }),
+      }
+    );
+    return updated[0]?.id === data.id ? serverAck("actualizado") : conflict();
+  } catch {
+    // No remote database values, headers or query strings are returned to Windows.
+    return NextResponse.json({ ok: false, error: "No se pudo completar el envío" },
+      { status: 502, headers: noCache });
+  }
+}
