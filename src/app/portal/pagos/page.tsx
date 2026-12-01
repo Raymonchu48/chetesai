@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import LogoutButton from "@/components/LogoutButton";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
-import { CheckCircle2, TicketCheck, WalletCards } from "lucide-react";
+import { CheckCircle2, ChevronDown, History, TicketCheck, WalletCards } from "lucide-react";
 import { toast } from "sonner";
 
 type Bono = {
@@ -40,6 +40,7 @@ const membershipStateClasses: Record<string, string> = {
 export default function ClientPaymentsPage() {
   const [data, setData] = useState<PortalData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [showHistory, setShowHistory] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -58,6 +59,7 @@ export default function ClientPaymentsPage() {
   useEffect(() => { load(); }, [load]);
 
   const activeBonuses = useMemo(() => (data?.bonos || []).filter((item) => item.estado === "activo"), [data]);
+  const historicalBonuses = useMemo(() => (data?.bonos || []).filter((item) => item.estado !== "activo"), [data]);
   const availableSessions = activeBonuses.reduce(
     (sum, item) => sum + Math.max(0, item.sesiones_totales - item.sesiones_consumidas),
     0
@@ -84,19 +86,86 @@ export default function ClientPaymentsPage() {
             <Metric label="Sesiones disponibles" value={String(availableSessions)} icon={<CheckCircle2 className="h-5 w-5" />} />
           </section>
 
-          <section className="mb-10">
-            <div className="mb-4"><p className="text-xs font-bold uppercase tracking-[0.18em] text-[#46624f]">Tus planes</p><h2 className="mt-1 text-2xl font-bold">Bonos y sesiones</h2></div>
-            {!data.bonos.length ? <Empty text="Todavía no tienes bonos asignados." /> : <div className="grid gap-4 lg:grid-cols-2">{data.bonos.map((bonus) => {
-              const remaining = Math.max(0, bonus.sesiones_totales - bonus.sesiones_consumidas);
-              const percent = Math.min(100, Math.round((bonus.sesiones_consumidas / bonus.sesiones_totales) * 100));
-              return <Card key={bonus.id}><CardContent className="p-6"><div className="flex flex-wrap items-start justify-between gap-3"><div><div className="flex flex-wrap items-center gap-2"><h3 className="text-xl font-bold">{bonus.nombre}</h3><Badge className={membershipStateClasses[bonus.estado]}>{membershipStateLabels[bonus.estado] || bonus.estado}</Badge></div><p className="mt-1 text-sm text-[#707872]">{bonus.modalidad}</p></div><p className="text-2xl font-bold text-[#46624f]">{remaining}<span className="text-sm font-medium text-[#707872]"> / {bonus.sesiones_totales}</span></p></div><div className="mt-5 h-3 overflow-hidden rounded-full bg-[#e8ece8]"><div className="h-full rounded-full bg-[#46624f]" style={{ width: `${percent}%` }} /></div><div className="mt-2 flex justify-between text-xs text-[#707872]"><span>{bonus.sesiones_consumidas} consumidas</span><span>{remaining} disponibles</span></div><p className="mt-4 text-sm text-[#707872]">{bonus.estado === "programado" ? "Próximo periodo" : "Vigencia"}: {formatDate(bonus.fecha_inicio)} – {formatDate(bonus.fecha_fin)}{bonus.renovacion_automatica ? " · Renovación automática" : ""}</p></CardContent></Card>;
-            })}</div>}
+          <section className="mb-7" aria-labelledby="bonos-activos-titulo">
+            <div className="mb-4">
+              <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#46624f]">Tus planes actuales</p>
+              <h2 id="bonos-activos-titulo" className="mt-1 text-2xl font-bold">Bonos activos y sesiones</h2>
+            </div>
+            {activeBonuses.length === 0
+              ? <Empty text="Ahora mismo no tienes ningún bono activo. Si tienes bonos anteriores, puedes consultarlos en el historial." />
+              : <div className="grid gap-4 lg:grid-cols-2">{activeBonuses.map((bonus) => (
+                  <BonusCard key={bonus.id} bonus={bonus} />
+                ))}</div>}
+          </section>
+
+          <section className="mb-10" aria-label="Historial de bonos">
+            <button type="button"
+              aria-expanded={showHistory}
+              aria-controls="historial-bonos-contenido"
+              onClick={() => setShowHistory((previous) => !previous)}
+              className="flex min-h-12 w-full touch-manipulation items-center justify-between gap-3 rounded-2xl border border-[#cadbc7] bg-[#f7fbf3] px-5 py-4 text-left font-semibold text-[#294b36] shadow-sm transition-colors hover:bg-[#eff7e9] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#46624f]">
+              <span className="flex items-center gap-3"><History className="h-5 w-5 shrink-0" />
+                Historial de bonos <span className="rounded-full bg-[#e1eddb] px-2 py-0.5 text-xs">{historicalBonuses.length}</span>
+              </span>
+              <ChevronDown className={"h-5 w-5 shrink-0 transition-transform " + (showHistory ? "rotate-180" : "")} />
+            </button>
+            {showHistory && (
+              <div id="historial-bonos-contenido" className="mt-4">
+                {historicalBonuses.length === 0
+                  ? <Empty text="Todavía no tienes bonos anteriores." />
+                  : <>
+                      <p className="mb-4 text-sm text-[#66726b]">Bonos cancelados, agotados, vencidos y otros periodos. No forman parte de tus sesiones disponibles actuales.</p>
+                      <div className="grid gap-4 lg:grid-cols-2">{historicalBonuses.map((bonus) => (
+                        <BonusCard key={bonus.id} bonus={bonus} historical />
+                      ))}</div>
+                    </>}
+              </div>
+            )}
           </section>
 
 
         </>}
       </div>
     </main>
+  );
+}
+
+
+function BonusCard({ bonus, historical = false }: { bonus: Bono; historical?: boolean }) {
+  const remaining = Math.max(0, bonus.sesiones_totales - bonus.sesiones_consumidas);
+  const percent = bonus.sesiones_totales > 0
+    ? Math.min(100, Math.round((bonus.sesiones_consumidas / bonus.sesiones_totales) * 100))
+    : 0;
+  return (
+    <Card className={historical ? "border-[#dce4d9] bg-[#fcfdfb]" : undefined}>
+      <CardContent className="p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-xl font-bold">{bonus.nombre}</h3>
+              <Badge className={membershipStateClasses[bonus.estado] || "bg-slate-100 text-slate-700"}>
+                {membershipStateLabels[bonus.estado] || bonus.estado}
+              </Badge>
+            </div>
+            <p className="mt-1 text-sm text-[#707872]">{bonus.modalidad}</p>
+          </div>
+          {historical
+            ? <p className="text-right text-sm font-semibold text-[#46624f]">{bonus.sesiones_consumidas} de {bonus.sesiones_totales}<span className="block text-xs font-normal text-[#707872]">sesiones usadas</span></p>
+            : <p className="text-2xl font-bold text-[#46624f]">{remaining}<span className="text-sm font-medium text-[#707872]"> / {bonus.sesiones_totales}</span></p>}
+        </div>
+        <div className="mt-5 h-3 overflow-hidden rounded-full bg-[#e8ece8]">
+          <div className="h-full rounded-full bg-[#46624f]" style={{ width: percent + "%" }} />
+        </div>
+        <div className="mt-2 flex justify-between gap-3 text-xs text-[#707872]">
+          <span>{bonus.sesiones_consumidas} consumidas</span>
+          <span>{historical ? remaining + " sin utilizar" : remaining + " disponibles"}</span>
+        </div>
+        <p className="mt-4 text-sm text-[#707872]">
+          {bonus.estado === "programado" ? "Próximo periodo" : "Vigencia"}: {formatDate(bonus.fecha_inicio)} – {formatDate(bonus.fecha_fin)}
+          {bonus.renovacion_automatica ? " · Renovación automática" : ""}
+        </p>
+      </CardContent>
+    </Card>
   );
 }
 
