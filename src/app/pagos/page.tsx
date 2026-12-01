@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import AppSidebar from "@/components/AppSidebar";
+import DescontarSesionButton from "@/components/bonos/DescontarSesionButton";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -71,9 +72,9 @@ export default function ProfessionalBonuses() {
             <div className="max-w-3xl">
               <p className="text-xs font-bold uppercase tracking-[0.19em] text-[#cfff96]">Chetesaí Fitness+ · Área profesional</p>
               <h1 className="mt-3 flex items-center gap-3 text-3xl font-bold sm:text-4xl"><TicketCheck className="h-8 w-8 text-[#d3ff9f]" /> Bonos de mis clientes</h1>
-              <p className="mt-3 text-sm leading-6 text-[#e2f1de]">Consulta exclusivamente sesiones, vigencias y estado de los bonos asignados. No se muestran importes ni información de cobros.</p>
+              <p className="mt-3 text-sm leading-6 text-[#e2f1de]">Consulta las sesiones de tus clientes y descuenta una sesión después de un entrenamiento no registrado en Agenda. La gestión económica permanece exclusivamente en tu ordenador.</p>
             </div>
-            <div className="inline-flex items-center gap-2 rounded-2xl border border-[#c7f5a8]/40 bg-white/10 px-4 py-3 text-sm font-semibold text-[#f8fff0]"><ShieldCheck className="h-5 w-5" /> Solo consulta</div>
+            <div className="inline-flex items-center gap-2 rounded-2xl border border-[#c7f5a8]/40 bg-white/10 px-4 py-3 text-sm font-semibold text-[#f8fff0]"><ShieldCheck className="h-5 w-5" /> Consumos autorizados</div>
           </div>
         </header>
 
@@ -113,6 +114,7 @@ export default function ProfessionalBonuses() {
                 <div className="mt-2 h-3 overflow-hidden rounded-full bg-[#dce7d7]"><div className="h-full rounded-full bg-[#41684b]" style={{ width: `${fraction}%` }} /></div>
                 <p className="mt-2 text-xs text-[#526c58]">{bono.sesiones_consumidas} consumidas · {remaining} disponibles</p>
                 <p className="mt-4 text-sm text-[#47634b]">Vigencia: {date(bono.fecha_inicio)} – {date(bono.fecha_fin)}</p>
+                <div className="mt-4"><DescontarSesionButton bonoId={bono.id} bonoNombre={bono.nombre} clienteNombre={bono.clientes?.nombre || "Cliente asignado"} consumidas={bono.sesiones_consumidas} totales={bono.sesiones_totales} estado={bono.estado} onSuccess={load} /></div>
                 <Link className="mt-5 inline-flex min-h-11 items-center font-semibold text-[#255633] underline-offset-4 hover:underline" href={`/clientes/${encodeURIComponent(bono.cliente_id)}`}>Consultar cliente</Link>
               </CardContent></Card>;
             })}</div>}

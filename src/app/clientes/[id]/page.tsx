@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import AppSidebar from "@/components/AppSidebar";
+import DescontarSesionButton from "@/components/bonos/DescontarSesionButton";
 import ClientPhysicalAssessments from "@/components/clients/ClientPhysicalAssessments";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -180,12 +181,12 @@ export default function ClientWorkspacePage() {
 
           <TabsContent value="bonos" className="mt-5">
             <Card><CardContent className="p-0">
-              <div className="px-6 py-5"><h2 className="text-xl font-bold">Bonos y sesiones del cliente</h2><p className="mt-2 text-sm text-muted-foreground">Solo consulta. Las asignaciones, renovaciones y cobros se gestionan desde Chetesaí Gestión Local.</p></div>
+              <div className="px-6 py-5"><h2 className="text-xl font-bold">Bonos y sesiones del cliente</h2><p className="mt-2 text-sm text-muted-foreground">Las sesiones pueden descontarse desde aquí si no se han marcado como realizadas en Agenda. Asignaciones, renovaciones y cobros se gestionan desde Chetesaí Gestión Local.</p></div>
               {data.bonos.length ? data.bonos.map((bono) => {
                 const remaining = Math.max(0, bono.sesiones_totales - bono.sesiones_consumidas);
                 return <div key={bono.id} className="grid gap-3 border-t px-6 py-5 sm:grid-cols-[1fr_auto] sm:items-center">
                   <div><p className="font-semibold">{bono.nombre}</p><p className="mt-1 text-sm text-muted-foreground">{bono.modalidad} · {formatDate(bono.fecha_inicio)} – {formatDate(bono.fecha_fin)}</p><Badge variant="outline" className="mt-2">{bono.estado}</Badge></div>
-                  <div className="text-left sm:text-right"><p className="text-xl font-bold text-primary">{remaining} / {bono.sesiones_totales}</p><p className="text-xs text-muted-foreground">{bono.sesiones_consumidas} consumidas · {remaining} disponibles</p></div>
+                  <div className="space-y-3 text-left sm:text-right"><p className="text-xl font-bold text-primary">{remaining} / {bono.sesiones_totales}</p><p className="text-xs text-muted-foreground">{bono.sesiones_consumidas} consumidas · {remaining} disponibles</p><DescontarSesionButton bonoId={bono.id} bonoNombre={bono.nombre} clienteNombre={data.cliente.nombre} consumidas={bono.sesiones_consumidas} totales={bono.sesiones_totales} estado={bono.estado} onSuccess={load} /></div>
                 </div>;
               }) : <Empty text="Este cliente no tiene bonos asignados." />}
             </CardContent></Card>
